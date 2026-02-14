@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>城崎温泉 外湯めぐり＆観光マップ（完全版）</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <style>
+        :root { --main-color: #8d6e63; --accent-color: #d32f2f; }
+        body, html { height: 100%; margin: 0; font-family: "Helvetica Neue", Arial, sans-serif; }
+        #container { display: flex; height: 100vh; }
+        
+        /* サイドバー */
+        #sidebar { width: 350px; background: #fffdfa; overflow-y: auto; border-right: 2px solid #eee; z-index: 1000; display: flex; flex-direction: column;}
+        .header { background: var(--main-color); color: white; padding: 15px; position: sticky; top: 0; z-index: 10; flex-shrink: 0; }
+        .header h1 { margin: 0; font-size: 1.2rem; }
+        
+        /* リストアイテム */
+        #spot-list { padding: 10px; flex-grow: 1; }
+        .spot-item { 
+            padding: 15px; margin-bottom: 10px; background: white; border-radius: 8px; 
+            border: 1px solid #ddd; cursor: pointer; transition: 0.2s;
+        }
+        .spot-item:hover { border-color: var(--accent-color); background: #fff5f5; }
+        .spot-item h3 { margin: 5px 0; font-size: 1rem; color: #333; display: flex; align-items: center; }
+        .spot-item p { margin: 0; font-size: 0.85rem; color: #555; line-height: 1.4; }
+        .category-badge { display: inline-block; font-size: 0.7rem; padding: 3px 8px; border-radius: 12px; color: white; margin-right: 5px; }
+        
+        /* 写真表示 */
+        .spot-image { width: 100%; height: 150px; object-fit: cover; border-radius: 5px; margin-top: 10px; border: 1px solid #eee;}
+        .popup-image { width: 200px; height: auto; border-radius: 4px; margin-top: 5px; }
+
+        /* 地図とコントロール */
+        #map { flex-grow: 1; }
+        /* 現在地ボタンのスタイル */
+        .leaflet-control-locate {
+            background: white; padding: 5px; border-radius: 4px; box-shadow: 0 1px 5px rgba(0,0,0,0.4); cursor: pointer;
+            font-size: 14px; display: flex; align-items: center;
+        }
+        .leaflet-control-locate:hover { background: #f4f4f4; }
+
+        @media (max-width: 768px) {
+            #container { flex-direction: column-reverse; }
+            #sidebar { width: 100%; height: 50%; }
+            .spot-image { height: 120px; }
+        }
+    </style>
+</head>
+<body>
+
+<div id="container">
+    <div id="sidebar">
+        <div class="header">
+            <h1>城崎温泉マップ</h1>
+            <p style="margin:5px 0 0; font-size:0.8rem;">外湯・観光・グルメ情報</p>
+        </div>
+        <div id="spot-list"></div>
+    </div>
+    <div id="map"></div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+    // ==========================================
+    // 1. スポットデータ (写真のURLを追加)
+    // ==========================================
+    // ※写真はダミー画像(placehold.co)を使用しています。ご自身の写真URLに差し替えてください。
+    const spots = [
+        // 外湯 (赤色系)
+        { name: "さとの湯", lat: 35.6238, lng: 134.8145, cat: "外湯", image: "https://placehold.co/400x300/d32f2f/ffffff?text=さとの湯", desc: "駅のすぐ横。屋上露天風呂から円山川が見渡せます。" },
+        { name: "一の湯", lat: 35.6268, lng: 134.8098, cat: "外湯", image: "https://placehold.co/400x300/d32f2f/ffffff?text=一の湯", desc: "「天下一の湯」と称賛された、洞窟風呂が名物の温泉。" },
+        { name: "御所の湯", lat: 35.6262, lng: 134.8085, cat: "外湯", image: "https://placehold.co/400x300/d32f2f/ffffff?text=御所の湯", desc: "美人の湯として知られる、豪華な造りの外湯。" },
+        // 観光 (青色系)
+        { name: "城崎ロープウェイ", lat: 35.6258, lng: 134.8038, cat: "観光", image: "https://placehold.co/400x300/1976d2/ffffff?text=ロープウェイ", desc: "大師山頂からはミシュラン一つ星の絶景が楽しめます。" },
+        { name: "城崎温泉駅", lat: 35.6241, lng: 134.8141, cat: "観光", desc: "旅の玄関口。駅舎も風情があります。（※写真なしの例）" },
+        // 飲食店 (緑色系 - サンプル)
+        { name: "お食事処 山よし", lat: 35.6250, lng: 134.8120, cat: "飲食店", image: "https://placehold.co/400x300/388e3c/ffffff?text=海鮮丼", desc: "新鮮な日本海の幸が楽しめる人気店。（※場所は架空です）" }
+    ];
+
+    // ==========================================
+    // 2. マップの初期化
+    // ==========================================
+    const map = L.map('map').setView([35.626, 134.810], 16);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '© OpenStreetMap contributors'
+    }).addTo(map);
+
+    // ==========================================
+    // 3. カテゴリー別マーカーアイコン設定
+    // ==========================================
+    // GitHubで公開されている色違いマーカー画像を利用します
+    const markerColors = {
+        "外湯": "red",
+        "観光": "blue",
+        "飲食店": "green",
+        "default": "gold"
+    };
+
+    function getIcon(category) {
+        const color = markerColors[category] || markerColors["default"];
+        return L.icon({
+            iconUrl: `https://raw.githubusercontent.com/pointhi/leaflet-color-markers/master/img/marker-icon-2x-${color}.png`,
+            shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-shadow.png',
+            iconSize: [25, 41], iconAnchor: [12, 41], popupAnchor: [1, -34], shadowSize: [41, 41]
+        });
+    }
+
+    // ==========================================
+    // 4. マーカーとリストの生成ループ
+    // ==========================================
+    const listContainer = document.getElementById('spot-list');
+
+    spots.forEach(spot => {
+        // 画像HTMLの準備
+        const imageHtmlSidebar = spot.image ? `<img src="${spot.image}" alt="${spot.name}" class="spot-image">` : '';
+        const imageHtmlPopup = spot.image ? `<br><img src="${spot.image}" alt="${spot.name}" class="popup-image">` : '';
+        const color = markerColors[spot.cat] || markerColors["default"];
+
+        // マーカー追加 (カスタムアイコン適用)
+        const marker = L.marker([spot.lat, spot.lng], { icon: getIcon(spot.cat) }).addTo(map)
+            .bindPopup(`<strong>${spot.name}</strong><span style="font-size:0.8em; color:${color}">（${spot.cat}）</span><br>${spot.desc}${imageHtmlPopup}`);
+
+        // サイドバー項目追加
+        const item = document.createElement('div');
+        item.className = 'spot-item';
+        item.innerHTML = `
+            <span class="category-badge" style="background:${color};">${spot.cat}</span>
+            <h3>${spot.name}</h3>
+            <p>${spot.desc}</p>
+            ${imageHtmlSidebar}
+        `;
+        
+        // クリックイベント
+        item.onclick = () => {
+            map.flyTo([spot.lat, spot.lng], 18);
+            marker.openPopup();
+            // スマホ表示時に地図へスクロール
+            if (window.innerWidth <= 768) {
+                document.getElementById('map').scrollIntoView({behavior: 'smooth'});
+            }
+        };
+        listContainer.appendChild(item);
+    });
+
+    // ==========================================
+    // 5. 現在地表示機能を追加
+    // ==========================================
+    // 地図にカスタムコントロール（ボタン）を追加
+    const locateControl = L.control({position: 'topleft'});
+    locateControl.onAdd = function(map) {
+        const div = L.DomUtil.create('div', 'leaflet-control-locate leaflet-bar');
+        div.innerHTML = '📍 現在地を表示';
+        div.onclick = function(e) {
+            L.DomEvent.stopPropagation(e);
+            if (!navigator.geolocation) {
+                 alert("お使いのブラウザは現在地情報に対応していません。");
+                 return;
+            }
+            div.innerHTML = '🔄 取得中...';
+            navigator.geolocation.getCurrentPosition(
+                (position) => { // 成功時
+                    const lat = position.coords.latitude;
+                    const lng = position.coords.longitude;
+                    // 現在地マーカー（青い円）を表示
+                    if (window.currentLocationMarker) { map.removeLayer(window.currentLocationMarker); }
+                    window.currentLocationMarker = L.circleMarker([lat, lng], {
+                        color: '#2196F3', fillColor: '#2196F3', fillOpacity: 0.7, radius: 8
+                    }).addTo(map).bindPopup("現在地").openPopup();
+                    
+                    map.flyTo([lat, lng], 17);
+                    div.innerHTML = '📍 現在地を表示';
+                },
+                (error) => { // 失敗時
+                    alert(`現在地を取得できませんでした。\nエラーコード: ${error.code}\n(※位置情報の許可が必要です。また、安全な接続(HTTPS)でのみ動作します)`);
+                    div.innerHTML = '📍 現在地を表示';
+                }
+            );
+        };
+        return div;
+    };
+    locateControl.addTo(map);
+
+</script>
+</body>
+</html>
